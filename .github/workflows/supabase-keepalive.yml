@@ -2,25 +2,47 @@ name: Supabase Keep-Alive
 
 on:
   schedule:
-    - cron: "0 3 */3 * *"   # cada 3 días a las 03:00 UTC
+    - cron: "0 11 * * *"   # Diario a las 11:00 UTC (08:00 AM ART)
   workflow_dispatch:
 
 jobs:
   ping-supabase:
     runs-on: ubuntu-latest
     steps:
-      - name: 📡 Ping Supabase via /devices
+      - name: 📡 Ping Supabase via RPC keep_alive
         run: |
           echo "📡 Pinging Supabase to prevent auto-pause..."
-          URL="https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/rest/v1/devices"
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+          URL="https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/rest/v1/rpc/keep_alive"
+          
+          HTTP_STATUS=$(curl -s -o /tmp/response.txt -w "%{http_code}" -X POST \
             -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            "$URL?limit=1"
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Content-Type: application/json" \
+            "$URL"
           )
-          echo "HTTP Status: $STATUS"
-          if [ "$STATUS" -eq 200 ] || [ "$STATUS" -eq 206 ]; then
-            echo "✅ Success: Project is active."
+          
+          echo "HTTP Status: $HTTP_STATUS"
+          echo "Response: $(cat /tmp/response.txt)"
+          
+          if [ "$HTTP_STATUS" -eq 200 ]; then
+            echo "✅ Success: RPC keep_alive executed successfully. Postgres is active."
+          elif [ "$HTTP_STATUS" -eq 404 ]; then
+            echo "⚠️ RPC keep_alive not found in Supabase. Falling back to /devices with full auth..."
+            FALLBACK_URL="https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/rest/v1/devices?limit=1"
+            FALLBACK_STATUS=$(curl -s -o /tmp/fallback.txt -w "%{http_code}" \
+              -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+              -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+              "$FALLBACK_URL"
+            )
+            echo "Fallback HTTP Status: $FALLBACK_STATUS"
+            echo "Fallback Response: $(cat /tmp/fallback.txt)"
+            if [ "$FALLBACK_STATUS" -eq 200 ] || [ "$FALLBACK_STATUS" -eq 206 ]; then
+              echo "✅ Fallback query succeeded. (Please create the keep_alive function in Supabase SQL Editor for optimal keep-alive)."
+            else
+              echo "❌ Error in fallback: HTTP $FALLBACK_STATUS"
+              exit 1
+            fi
           else
-            echo "❌ Error: HTTP $STATUS — check Supabase project status."
+            echo "❌ Error: HTTP $HTTP_STATUS — check Supabase project status."
             exit 1
           fi
